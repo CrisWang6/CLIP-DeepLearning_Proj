@@ -1,0 +1,11 @@
+true_class,predicted_class,count
+egyptian_mau,bengal,31
+ragdoll,birman,20
+staffordshire_bull_terrier,american_pit_bull_terrier,20
+birman,ragdoll,18
+english_cocker_spaniel,english_setter,18
+british_shorthair,russian_blue,9
+basset_hound,beagle,8
+russian_blue,british_shorthair,7
+american_bulldog,american_pit_bull_terrier,7
+american_pit_bull_terrier,staffordshire_bull_terrier,7

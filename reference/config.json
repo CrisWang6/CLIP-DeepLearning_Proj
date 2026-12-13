@@ -1,0 +1,50 @@
+{
+  "data_hash": "8ffb33cb6125b4e40316d4c19d92d7683d9e3136e8b25a4123c8544d213d608e",
+  "code_hash": "7608a5f84aeb34f007af6c006a6fab8bddd2c23f630f7f10cfcf359fa65ff1e7",
+  "gate": "7 confidence inputs, 16 hidden units, sigmoid * 10; fixed K0; leave-one-image-out training",
+  "gate_epochs": 60,
+  "linear_epochs": 100,
+  "learning_rates": [
+    0.001,
+    0.01
+  ],
+  "optimizer": "AdamW",
+  "weight_decay": 0.01,
+  "device": "cuda",
+  "model_selection": "best validation accuracy, earlier epoch and first learning rate on ties",
+  "torch": "2.7.1+cu128",
+  "adapter_config": {
+    "alpha_grid": [
+      0.0,
+      0.1,
+      0.3,
+      1.0,
+      2.0,
+      3.0,
+      5.0,
+      7.5,
+      10.0
+    ],
+    "beta_grid": [
+      0.25,
+      0.5,
+      1.0,
+      2.0,
+      3.0,
+      5.0,
+      7.0,
+      10.0,
+      15.0
+    ],
+    "epochs": 20,
+    "batch_size": 256,
+    "optimizer": "AdamW",
+    "learning_rate": 0.001,
+    "weight_decay": 0.01,
+    "eps": 0.0001,
+    "scheduler": "cosine_per_step",
+    "train_alpha": 1.17,
+    "train_beta": 1.0,
+    "train_dtype": "float32"
+  }
+}

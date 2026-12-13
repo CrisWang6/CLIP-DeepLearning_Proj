@@ -1,0 +1,10 @@
+seed,shots,method,fixed_vs_tip,broken_vs_tip,net
+0,16,tip_f,182,99,83
+0,16,gate,44,46,-2
+0,16,constant_gate,28,21,7
+1,16,tip_f,199,97,102
+1,16,gate,3,1,2
+1,16,constant_gate,6,12,-6
+2,16,tip_f,172,129,43
+2,16,gate,9,7,2
+2,16,constant_gate,13,10,3
