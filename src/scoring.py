@@ -1,12 +1,13 @@
-"""Shared float32 scoring for Tip-Adapter, Tip-Adapter-F and the confidence gate."""
+"""The text score and the vote from the labeled photos."""
 
 import torch
 import torch.nn.functional as F
 
 
 def text_logits(query_features, text_features):
-    # Compare each image with all class names.
-    return 100.0 * (query_features.float() @ text_features.float().T)
+    # Both vectors are already normalized. One row gives 37 breed scores.
+    sim = query_features.float() @ text_features.float().T
+    return 100 * sim
 
 
 def label_values(support_labels, num_classes):
@@ -14,32 +15,33 @@ def label_values(support_labels, num_classes):
 
 
 def cache_logits(affinity, values, beta, exclude=None):
-    # Add the support weights for each class.
+    # For the fixed cache, a perfect match gets 1. A larger beta cuts down weak matches.
     weights = torch.exp(beta * (affinity - 1.0))
     if exclude is not None:
+        # Mask after exp. A zero similarity would still give a vote of exp(-beta).
         weights = weights.masked_fill(exclude, 0.0)
+    # Each row in values is one-hot, so this adds up votes by breed.
     return weights @ values
 
 
 def score_branches(query_features, cache_keys, support_labels, text_features, beta,
                    query_image_ids=None, support_image_ids=None, exclude_self=False):
-    """Return text and unscaled cache scores, optionally excluding every matching ID."""
     text = text_logits(query_features, text_features)
-    affinity = query_features.float() @ cache_keys.float().T
+    sim = query_features.float() @ cache_keys.float().T
     values = label_values(support_labels, text_features.shape[0])
     exclude = None
     if exclude_self:
         if (query_image_ids is None or support_image_ids is None
                 or len(query_image_ids) != len(query_features) or len(support_image_ids) != len(cache_keys)):
             raise ValueError('exclude_self requires one original image ID per query and cache row')
-        mask_rows = []
-        for query in query_image_ids:
-            row = []
-            for support in support_image_ids:
-                row.append(query == support)
-            mask_rows.append(row)
-        exclude = torch.tensor(mask_rows, dtype=torch.bool, device=affinity.device).reshape_as(affinity)
-    return text, cache_logits(affinity, values, beta, exclude)
+        # Different crops can come from the same photo, so compare the original IDs.
+        mask = []
+        for photo in query_image_ids:
+            mask.append([photo == other for other in support_image_ids])
+        exclude = torch.tensor(mask, dtype=torch.bool, device=sim.device).reshape_as(sim)
+
+    cache = cache_logits(sim, values, beta, exclude)
+    return text, cache
 
 
 def compute_scores(query_features, text_features, cache_keys, support_labels, alpha, beta):

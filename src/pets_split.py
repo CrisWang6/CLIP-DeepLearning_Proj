@@ -32,6 +32,7 @@ def read_annotations(root, name):
         image_id = f'images/{stem}.jpg'
         if image_id in entries or not (root / image_id).is_file():
             raise ValueError(f'{name}: missing or duplicate image {image_id}')
+        # Oxford numbers breeds from 1. The first column in our scores is 0.
         entries[image_id] = int(breed_id) - 1
     return entries
 
@@ -58,6 +59,7 @@ def prepare_split(root, split_seed):
         rng.shuffle(images)
         if len(images) < 20 + max(SHOTS):
             raise ValueError('A class has insufficient images for validation and support')
+        # Set these aside before drawing any of the few-shot examples.
         validation.extend(images[:20])
         pools.append(sorted(images[20:]))
     splits = {
@@ -69,9 +71,13 @@ def prepare_split(root, split_seed):
     supports = {}
     for seed in SEEDS:
         rng = random.Random(seed)
-        ranked = [rng.sample(pool, k=max(SHOTS)) for pool in pools]
+        # Draw once. The 4-shot set should include the photo we used for 1-shot.
+        picks = [rng.sample(pool, k=max(SHOTS)) for pool in pools]
         for shots in SHOTS:
-            supports[seed, shots] = [image for group in ranked for image in group[:shots]]
+            ids = []
+            for breed in picks:
+                ids.extend(breed[:shots])
+            supports[seed, shots] = ids
     return names, labels, splits, supports
 
 

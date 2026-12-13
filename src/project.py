@@ -21,24 +21,27 @@ def accuracy(scores, labels):
 
 
 def make_gate(constant=False):
-    # The last sigmoid gives a weight between 0 and 10.
     if constant:
-        model = torch.nn.Sequential(torch.nn.Linear(7, 1), torch.nn.Sigmoid())
-    else:
-        model = torch.nn.Sequential(torch.nn.Linear(7, 16), torch.nn.ReLU(),
-                                    torch.nn.Linear(16, 1), torch.nn.Sigmoid())
-    return model
+        return torch.nn.Sequential(torch.nn.Linear(7, 1), torch.nn.Sigmoid())
+
+    return torch.nn.Sequential(
+        torch.nn.Linear(7, 16), torch.nn.ReLU(),
+        torch.nn.Linear(16, 1), torch.nn.Sigmoid()
+    )
 
 
 def confidence_features(text, cache):
     features = []
-    # Use confidence, top-two margin and entropy from each branch.
+    # Three numbers from CLIP, three from the cache, then one for agreement.
     for scores in (text, cache):
-        probability = scores.softmax(dim=1)
-        top = probability.topk(2, dim=1).values
-        entropy = -(probability * probability.clamp_min(1e-8).log()).sum(dim=1)
+        p = scores.softmax(dim=1)
+        top = p.topk(2, dim=1).values
+        gap = top[:, 0] - top[:, 1]
+        # A small gap means the top two breeds are almost tied.
+        entropy = -(p * p.clamp_min(1e-8).log()).sum(dim=1)
         features.append(top[:, 0])
-        features.append(top[:, 0] - top[:, 1])
+        features.append(gap)
+        # log(37) is the entropy when all 37 breeds are equally likely.
         features.append(entropy / math.log(scores.shape[1]))
     agreement = text.argmax(1).eq(cache.argmax(1)).float()
     features.append(agreement)
@@ -46,9 +49,12 @@ def confidence_features(text, cache):
 
 
 def gate_scores(model, text, cache, constant=False):
-    inputs = confidence_features(text, cache)
     if constant:
-        inputs = torch.zeros_like(inputs)
+        # With all zeros only the bias matters. Every photo gets the same alpha.
+        inputs = text.new_zeros((len(text), 7))
+    else:
+        inputs = confidence_features(text, cache)
+    # Keep alpha in the same 0 to 10 range we tried for fixed Tip.
     alpha = 10.0 * model(inputs)
     return text + alpha * cache, alpha
 
@@ -57,7 +63,7 @@ def fit_linear(support, validation, device, seed):
     best_accuracy = -1.0
     best = None
     history = []
-    # A small, fixed learning-rate search uses validation only.
+    # Reset the seed so both learning rates start with the same weights and crops.
     for learning_rate in (0.001, 0.01):
         torch.manual_seed(seed)
         model = torch.nn.Linear(512, 37).to(device)
@@ -92,17 +98,19 @@ def fit_gate(support, validation, text, beta, seed, device, constant):
     keys = support['cache_keys']
     labels = support['labels']
     views = support['train_views']
-    count, view_count, dim = views.shape
-    queries = views.reshape(count * view_count, dim)
+    n, crops, dim = views.shape
+    # Here we use all ten crops as queries. Keep their IDs in the same order.
+    queries = views.reshape(n * crops, dim)
     query_ids = []
     for image_id in support['image_ids']:
-        query_ids.extend([image_id] * view_count)
-    # Remove the query's own original image from the training cache.
+        query_ids.extend([image_id] * crops)
+    # The gate shouldn't get credit for matching a photo to itself.
+    # Validation photos aren't in the cache, so they can use every key.
     with torch.no_grad():
         train_text, train_cache = score_branches(
             queries, keys, labels, text, beta, query_ids, support['image_ids'], True)
         val_text, val_cache = score_branches(validation['features'], keys, labels, text, beta)
-    train_labels = labels.repeat_interleave(view_count)
+    train_labels = labels.repeat_interleave(crops)
     best_accuracy = -1.0
     best = None
     history = []
@@ -115,7 +123,7 @@ def fit_gate(support, validation, text, beta, seed, device, constant):
             order = torch.randperm(len(queries), generator=generator)
             total_loss = 0.0
             for indices in order.split(256):
-                scores, alpha = gate_scores(model, train_text[indices], train_cache[indices], constant)
+                scores, _ = gate_scores(model, train_text[indices], train_cache[indices], constant)
                 loss = F.cross_entropy(scores, train_labels[indices])
                 optimizer.zero_grad()
                 loss.backward()
@@ -174,6 +182,7 @@ def train_all(data, out, device):
             start = time.perf_counter()
             keys, epoch, history = train(support, validation['features'], validation['labels'],
                                           text, device, seed, config)
+            # The keys changed, so the old alpha and beta may no longer work well.
             best_f, grid_f = tune(validation['features'], validation['labels'], text, keys, values, config)
             sync(device)
             checkpoint = {'keys': keys, 'alpha': best_f['alpha'], 'beta': best_f['beta'],
@@ -187,6 +196,7 @@ def train_all(data, out, device):
             sync(device)
             save_model(folder / 'linear', checkpoint, history, time.perf_counter() - start)
 
+            # With one shot, masking the photo leaves no example of its breed.
             if shots >= 4:
                 for method in ('gate', 'constant_gate'):
                     sync(device)
@@ -272,7 +282,6 @@ def evaluate_all(data, out, device):
                        'best_epoch': checkpoint['epoch']}
                 write_json(folder / 'metrics.json', row)
                 rows.append(row)
-                print(f'{seed} / {shots} / {method}: {row["test_accuracy"]:.4%}', flush=True)
     write_csv(out / 'results.csv', rows)
 
 

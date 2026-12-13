@@ -27,32 +27,34 @@ def write_csv(path, rows):
 
 @torch.no_grad()
 def tune(val_features, val_labels, text, keys, values, config):
-    affinity = val_features @ keys.T
+    # Changing alpha or beta doesn't change the dot products.
+    sim = val_features @ keys.T
     text_scores = text_logits(val_features, text)
     results = []
     for beta in sorted(config['beta_grid']):
-        cache = cache_logits(affinity, values, beta)
+        cache = cache_logits(sim, values, beta)
         for alpha in sorted(config['alpha_grid']):
             hits = correct(text_scores + alpha * cache, val_labels)
             results.append({'alpha': alpha, 'beta': beta, 'val_correct': hits,
                             'val_accuracy': hits / len(val_labels)})
+    # On a tie we take the smaller alpha, then the smaller beta.
     best = min(results, key=lambda row: (-row['val_correct'], row['alpha'], row['beta']))
     return best, results
 
 
 def train(support, val_features, val_labels, text, device, seed, config):
-    # Only the cache keys are trainable.
     keys = support['cache_keys']
     labels = support['labels']
     views = support['train_views']
-    cache = torch.nn.Linear(keys.shape[1], keys.shape[0], bias=False, device=device, dtype=torch.float32)
+    # A bias-free layer does x @ keys.T. This lets us train just the keys.
+    n, dim = keys.shape
+    cache = torch.nn.Linear(dim, n, bias=False, device=device, dtype=torch.float32)
     with torch.no_grad():
         cache.weight.copy_(keys)
-    if sum(parameter.numel() for parameter in cache.parameters()) != keys.numel():
-        raise RuntimeError('Unexpected number of trainable cache parameters')
     values = label_values(labels, len(text))
-    if not torch.equal(cache(val_features[:8]), val_features[:8] @ keys.T):
-        torch.testing.assert_close(cache(val_features[:8]), val_features[:8] @ keys.T)
+    # Before the first update Tip-F should give the same matches as Tip.
+    x = val_features[:8]
+    torch.testing.assert_close(cache(x), x @ keys.T)
     optimizer = torch.optim.AdamW(cache.parameters(), lr=config['learning_rate'],
                                  weight_decay=config['weight_decay'], eps=config['eps'])
     epochs, batch_size = config['epochs'], config['batch_size']
@@ -66,25 +68,25 @@ def train(support, val_features, val_labels, text, device, seed, config):
     for epoch in range(1, epochs + 1):
         # Choose one saved view for each original image.
         order = torch.randperm(len(keys), generator=rng)
-        view_choice = torch.randint(views.shape[1], (len(keys),), generator=rng)
+        crop = torch.randint(views.shape[1], (n,), generator=rng)
         total_loss = 0.0
-        for batch_indices in order.split(batch_size):
-            queries = views[batch_indices, view_choice[batch_indices]]
-            affinity = cache(queries)
-            logits = text_logits(queries, text) + alpha * cache_logits(affinity, values, beta)
-            loss = F.cross_entropy(logits, labels[batch_indices])
+        for idx in order.split(batch_size):
+            x = views[idx, crop[idx]]
+            votes = cache_logits(cache(x), values, beta)
+            logits = text_logits(x, text) + alpha * votes
+            loss = F.cross_entropy(logits, labels[idx])
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if not (torch.isfinite(loss) and torch.isfinite(cache.weight.grad).all()):
                 raise FloatingPointError(f'Non-finite loss or cache gradient in epoch {epoch}')
             optimizer.step()
             scheduler.step()
-            total_loss += loss.item() * len(batch_indices)
+            total_loss += loss.item() * len(idx)
         with torch.no_grad():
             logits = val_text + alpha * cache_logits(cache(val_features), values, beta)
             hits = correct(logits, val_labels)
             if hits > best_hits:
-                # Copy the best weights before the next update.
+                # Without clone(), later updates would change this saved copy too.
                 best_hits, best_epoch = hits, epoch
                 best_weights = cache.weight.detach().clone()
         curve.append({'epoch': epoch, 'train_loss': total_loss / len(keys), 'val_accuracy': hits / len(val_labels),

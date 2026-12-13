@@ -45,6 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=Path('reference'))
     parser.add_argument('--data', type=Path, default=Path('reference'))
+    parser.add_argument('--details', action='store_true', help='Show all runs grouped by method and shot count')
     args = parser.parse_args()
     test = check_splits(args.data)
     root = args.out
@@ -88,7 +89,7 @@ def main():
             print(f'zero_shot           {accuracy:.2%}')
         else:
             groups.setdefault((method, k), []).append(accuracy)
-        if key == ('gate', 0, 16):
+        if args.details and key == ('gate', 0, 16):
             alpha = [float(r['alpha']) for r in records]
             print(f'Gate weights (16 shots, seed 0) {statistics.mean(alpha):.3f} +/- {statistics.stdev(alpha):.3f}')
 
@@ -103,7 +104,8 @@ def main():
         mean, sd = statistics.mean(values), statistics.stdev(values)
         for value, field in [(mean, 'test_mean'), (sd, 'test_std')]:
             check(math.isclose(value, float(row[field]), abs_tol=1e-6), f'{method} {k} {field}')
-        print(f'{method:14} {k:2}-shot {mean:.2%} +/- {sd:.2%}')
+        if args.details or (k == 16 and method in ('tip', 'tip_f', 'gate')):
+            print(f'{method:14} {k:2}-shot {mean:.2%} +/- {sd:.2%}')
     check(not wanted, 'Incomplete summary')
     total = 0
     for seed in range(3):
@@ -114,7 +116,8 @@ def main():
         fixed = predictions['tip', seed, 16]
         learned = predictions['tip_f', seed, 16]
         gain = sum(learned[i] == test[i] for i in test) - sum(fixed[i] == test[i] for i in test)
-        print(f'Seed {seed} at 16 shots, gate disagreements {changed}, Tip-F net gain {gain}')
+        if args.details:
+            print(f'Seed {seed} at 16 shots, gate disagreements {changed}, Tip-F net gain {gain}')
     print(f'Gate disagreement rate {total}/{3 * len(test)} = {total/(3*len(test)):.2%}')
     print('All checks passed.')
 

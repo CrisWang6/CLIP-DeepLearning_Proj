@@ -145,8 +145,11 @@ def main():
     analyze_errors(args.out, class_names)
     plot_examples(args.out, args.raw, class_names)
     print(f'Zero-shot {zero:.2%}')
+    print('16 shots per breed, mean of 3 runs')
     for row in summary:
-        print(f"{row['method']:14} {row['shots']:2}-shot {row['test_mean']:.2%} +/- {row['test_std']:.2%}")
+        if row['shots'] == 16 and row['method'] in ('tip', 'tip_f', 'gate'):
+            print(f"{NAMES[row['method']]} {row['test_mean']:.2%}")
+    print('Full table:', args.out / 'summary.csv')
 
 
 if __name__ == '__main__':

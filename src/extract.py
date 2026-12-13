@@ -45,6 +45,7 @@ class ImageViews(Dataset):
             with Image.open(self.root / image_id) as image:
                 if not self.augmented:
                     return self.preprocess(image)
+                # If a photo shows up in two runs, give it the same ten crops.
                 seed = f'{VIEW_SEED}|{image_id}|{view}'.encode('utf-8')
                 seed = int.from_bytes(hashlib.sha256(seed).digest()[:8], 'big')
                 with torch.random.fork_rng(devices=[]):
@@ -84,7 +85,11 @@ def extract(args, output):
         transforms.ToTensor(),
         preprocess.transforms[-1],
     ])
-    prompts = [TEMPLATE.format(breed=name.replace('_', ' ')) for name in names]
+    # Turn names like "egyptian_mau" into words before passing them to CLIP.
+    prompts = []
+    for name in names:
+        breed = name.replace('_', ' ')
+        prompts.append(TEMPLATE.format(breed=breed))
     with torch.inference_mode():
         text = F.normalize(model.encode_text(clip.tokenize(prompts).to(args.device)).float()).cpu()
     torch.save({'features': text}, output / 'text.pt')
@@ -99,7 +104,9 @@ def extract(args, output):
     support_ids = sorted(set().union(*supports.values()))
     training_views = ImageViews(args.raw, support_ids, augment, augmented=True)
     raw = encode_images(model, training_views, args, 'support views').view(len(support_ids), VIEW_COUNT, -1)
+    # One photo gets one key. Average the raw features first, then normalize.
     keys = F.normalize(raw.mean(dim=1))
+    # Keep the individual crops too. Tip-F picks one per photo each epoch.
     views = F.normalize(raw, dim=-1)
     rows = {image_id: row for row, image_id in enumerate(support_ids)}
     for (seed, shots), ids in supports.items():
